@@ -16,8 +16,18 @@ SHA256 = "f1af501c2e5217484c6b1058088429cdc092cb40759efcbdfffe180b642cb20f"
 
 def patch_dex(original):
     dex = bytearray(original)
-    # The fifth sidebar slot gets its own instance of the existing collection
-    # view (slot 2). Keep slot 4's identity for sidebar ordering and selection.
+    # Move the repurposed "live" key directly below Home in the default
+    # sidebar. Rotate only the string operands, keeping page IDs stable.
+    dynamic, following, history, watch_later = 0xBFB0E, 0xBFB16, 0xBFB22, 0xBFB2E
+    for target, source in (
+        (dynamic, watch_later),
+        (following, dynamic),
+        (history, following),
+        (watch_later, history),
+    ):
+        dex[target + 2:target + 4] = original[source + 2:source + 4]
+
+    # Page 4 gets its own instance of the existing collection view (page 2).
     for table in (
         0x3926F8,  # page factory
         0x392748,  # page refresh
