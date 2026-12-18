@@ -1,0 +1,92 @@
+"""Build the unsigned BT 0.9.45 API 19–22 variant. Sign with apksigner (v1 enabled).
+
+Usage: python3 watch_later.py BT-v0.9.45-universal-api19-22.apk unsigned.apk
+Offsets and method references below are specific to the pinned upstream release.
+"""
+import argparse
+import hashlib
+import io
+import struct
+import zipfile
+import zlib
+from pathlib import Path
+
+SHA256 = "f1af501c2e5217484c6b1058088429cdc092cb40759efcbdfffe180b642cb20f"
+
+
+def patch_dex(original):
+    dex = bytearray(original)
+    # The fifth sidebar slot gets its own instance of the existing collection
+    # view (slot 2). Keep slot 4's identity for sidebar ordering and selection.
+    for table in (
+        0x3926F8,  # page factory
+        0x392748,  # page refresh
+        0x391748,  # reload
+        0x38F310,  # focus
+        0x38FD50,  # dispatch to the active page's existing tab/grid handler
+    ):
+        targets = table + 8
+        dex[targets + 16:targets + 20] = original[targets + 8:targets + 12]
+
+    # NativeMainActivity.X: replace only the live activation case. pl.E(5)
+    # selects watch_later by stable tab ID and loads it. If already selected,
+    # use the normal pl.a() activation path instead of requesting it twice.
+    start, end = 0x39230C, 0x392420
+    code = bytearray(original[0x39244A:0x39244E])  # v1 = pages[v3]
+    code += original[0x392456:0x39245A]  # check-cast v1, pl
+    code += original[0x392464:0x39246A]  # pl.C() rebuild tabs if needed
+    code += bytes.fromhex("52 12 f1 2f")  # iget v2, v1, pl.m
+    code += bytes.fromhex("12 54")  # const/4 v4, 5
+    code += struct.pack("<Hh", 0x4232, (0x39246A - start - len(code)) // 2)
+    code += bytes.fromhex("6e 20 93 35 41 00")  # invoke-virtual {v1,v4}, pl.E
+    code += struct.pack("<Hh", 0x29, (0x3925A0 - start - len(code)) // 2)
+    dex[start:end] = code.ljust(end - start, b'\0')
+
+    # Use the app's own localized title and watch-later outline in both the
+    # sidebar and the sidebar editor. Suppress the live-stream badge here.
+    struct.pack_into("<I", dex, 0x300FF6, 2131689815)
+    for offset in (0x38EC4C, 0x1A3A84):
+        struct.pack_into("<I", dex, offset, 0x7F0700C6)
+    dex[0x391A64:0x391A68] = bytes.fromhex("12 00 00 00")  # badge count = 0
+    dex[12:32] = hashlib.sha1(dex[32:]).digest()
+    struct.pack_into("<I", dex, 8, zlib.adler32(dex[12:]))
+    return dex
+
+
+def patch_manifest(data):
+    # Equal-length binary XML string pool edits keep all resource offsets
+    # intact. Component class names must continue to point at the original code.
+    # The launcher constructs its alias names from Context.getPackageName().
+    for suffix in ("", ".fileprovider", ".androidx-startup", ".LauncherPink",
+                   ".LauncherWhite", ".LauncherClassic", ".LauncherWhiteFireTv",
+                   ".LauncherClassicFireTv", ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"):
+        old = ("com.chinasoul.bt" + suffix + "\0").encode("utf-16le")
+        new = ("com.chinasoul.wl" + suffix + "\0").encode("utf-16le")
+        if data.count(old) != 1:
+            raise ValueError(f"Unexpected manifest string for {suffix!r}")
+        data = data.replace(old, new)
+    return data.replace("\x02BT\0".encode("utf-16le"), "\x02稍后\0".encode("utf-16le"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    package = args.source.read_bytes()
+    if hashlib.sha256(package).hexdigest() != SHA256:
+        parser.error("Expected the original BT v0.9.45 universal-api19-22 APK")
+    with zipfile.ZipFile(io.BytesIO(package)) as source, zipfile.ZipFile(args.output, "x") as out:
+        for entry in source.infolist():
+            if entry.filename in {"META-INF/CERT.SF", "META-INF/CERT.RSA", "META-INF/MANIFEST.MF"}:
+                continue
+            data = source.read(entry)
+            if entry.filename == "classes.dex":
+                data = patch_dex(data)
+            elif entry.filename == "AndroidManifest.xml":
+                data = patch_manifest(data)
+            out.writestr(entry, data)
+
+
+if __name__ == "__main__":
+    main()
