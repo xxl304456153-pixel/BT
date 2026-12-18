@@ -44,6 +44,10 @@ def patch_dex(original):
     start, end = 0x39230C, 0x392420
     code = bytearray(original[0x39244A:0x39244E])  # v1 = pages[v3]
     code += original[0x392456:0x39245A]  # check-cast v1, pl
+    # 仅隐藏页面 4 独立实例的横栏容器 pl.L，保留内部标签及加载逻辑。
+    # v8 在后续流程中不再使用；v13 已在 X 的入口设为 View.GONE。
+    code += bytes.fromhex("54 18 e5 2f")  # iget-object v8, v1, pl.L
+    code += bytes.fromhex("6e 20 fa 4a d8 00")  # View.setVisibility(v8, v13)
     code += original[0x392464:0x39246A]  # pl.C() rebuild tabs if needed
     code += bytes.fromhex("52 12 f1 2f")  # iget v2, v1, pl.m
     code += bytes.fromhex("12 54")  # const/4 v4, 5
@@ -51,9 +55,6 @@ def patch_dex(original):
     code += bytes.fromhex("6e 20 93 35 41 00")  # invoke-virtual {v1,v4}, pl.E
     code += struct.pack("<Hh", 0x29, (0x3925A0 - start - len(code)) // 2)
     dex[start:end] = code.ljust(end - start, b'\0')
-
-    # 保留稍后再看分类栏：此前用于隐藏它的跳转未对齐到指令边界，
-    # 导致 Android 4.4 的 Dalvik 无法验证 NativeMainActivity.X。
 
     # Use the app's own localized title and watch-later outline in both the
     # sidebar and the sidebar editor. Suppress the live-stream badge here.
