@@ -58,6 +58,16 @@ def patch_dex(original):
     for offset in (0x38EC4C, 0x1A3A84):
         struct.pack_into("<I", dex, offset, 0x7F0700C6)
     dex[0x391A64:0x391A68] = bytes.fromhex("12 00 00 00")  # badge count = 0
+
+    # 播放时默认隐藏右上角的时钟和电量，保留用户已保存的开关值。
+    # H9.g 读取 hide_clock_during_playback 时用 v2 (true)，v4 仍需保持为 0。
+    dex[0x12BD72] = 0x21  # W1.t(v1, v2)
+
+    # 设置页用空闲的 v6 保存 true，供相邻的电量和播放时隐藏时钟开关共用。
+    dex[0x2FAEE5] = 0x16  # const/4 v6, 1
+    dex[0x2FAEEA] = 0x63  # W1.t(v3, v6): show_battery_level
+    dex[0x2FAF26] = 0x63  # W1.t(v3, v6): hide_clock_during_playback
+
     dex[12:32] = hashlib.sha1(dex[32:]).digest()
     struct.pack_into("<I", dex, 8, zlib.adler32(dex[12:]))
     return dex
