@@ -52,6 +52,23 @@ def patch_dex(original):
     code += struct.pack("<Hh", 0x29, (0x3925A0 - start - len(code)) // 2)
     dex[start:end] = code.ljust(end - start, b'\0')
 
+    # Hide only the watch_later category bar (lO.I). Page 4 reuses page 2's
+    # collection-view path; after W0(), branch over the later handler dispatch
+    # to the existing return sequence, set I to GONE, then jump back past the
+    # handler to the original x0 finalization. Other pages keep normal flow.
+    dex[0x3922BA:0x3922BE] = bytes.fromhex("2900 6101")  # goto/16 0312
+    dex[0x3926D6:0x3926F6] = bytes.fromhex(
+        "1303 0400"      # const/16 v3, 4
+        "3335 0800"      # if-ne v5, v3, +8 (skip hiding for other pages)
+        "54a3 eb2a"      # iget-object v3, v10, lO.I
+        "1334 0800"      # const/16 v4, 8 (View.GONE)
+        "6e20 fa4a 4300"  # invoke-virtual {v3, v4}, View.setVisibility
+        "28c1"           # goto -0x3f to 03a7 (return path)
+        "0000 0000 0000 0000"  # keep the fixed-width method body
+    )
+    dex[0x3922B0:0x3922B4] = bytes.fromhex("00 00 00 00")  # nop padding after lO.w0
+    dex[0x3925A8:0x3925AC] = bytes.fromhex("00 00 00 00")  # nop padding after packed-switch
+
     # Use the app's own localized title and watch-later outline in both the
     # sidebar and the sidebar editor. Suppress the live-stream badge here.
     struct.pack_into("<I", dex, 0x300FF6, 2131689815)
