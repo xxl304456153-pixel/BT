@@ -63,6 +63,32 @@ def patch_dex(original):
         struct.pack_into("<I", dex, offset, 0x7F0700C6)
     dex[0x391A64:0x391A68] = bytes.fromhex("12 00 00 00")  # badge count = 0
 
+    # 历史页 to.<init>：不挂载顶部标签栏，也不监听其高度。
+    # 复用原有的 4dp 间距计算，只把这点间距留给两个历史列表。
+    start, end = 0x1DB108, 0x1DB152
+    code = original[0x1DB11C:0x1DB124]  # v14 = 4dp
+    code += bytes.fromhex("6e 20 a1 24 e8 00")  # v8.setContentTopPadding(v14)
+    code += bytes.fromhex("6e 20 a1 24 e0 00")  # v0.setContentTopPadding(v14)
+    dex[start:end] = code.ljust(end - start, b'\0')
+
+    # to.n 重建标签时固定选中视频历史（ID 0），不采用保存的菜单顺序。
+    start, end = 0x1DB33E, 0x1DB3A0
+    code = bytes.fromhex("1206 5906 bb34 0e00")  # r = 0; return
+    dex[start:end] = code.ljust(end - start, b'\0')
+    # to.v 也可能由遥控器快捷操作调用；统一选择视频历史，避免跳入隐藏子页。
+    code = bytes.fromhex("1207 5260 bb34")  # v7 = 0; v0 = r
+    code += struct.pack("<Hh", 0x0732, (0x1DBA54 - 0x1DB8F0 - len(code)) // 2)
+    dex[0x1DB8F0:0x1DB8FC] = code.ljust(12, b'\0')  # 已在视频历史时直接返回
+
+    # co 也用于个人页：仅屏蔽历史页专用回调 ro 和原本不显示筛选的直播历史。
+    start, end = 0x1D3794, 0x1D37BC
+    code = original[0x1D3794:0x1D379C]  # v0 = this.R()，即直播历史
+    code += bytes.fromhex("5421 0521 2011 840a b610")  # v0 |= this.k instanceof ro
+    code += bytes.fromhex("1a01 af3e 1212 7120 f31c 2100 0a01")  # v1 = 筛选栏设置
+    code += bytes.fromhex("df00 0001 b510 0f00")  # return v1 & (v0 ^ 1)
+    assert len(code) == end - start
+    dex[start:end] = code
+
     # 播放时默认隐藏右上角的时钟和电量，保留用户已保存的开关值。
     # H9.g 读取 hide_clock_during_playback 时用 v2 (true)，v4 仍需保持为 0。
     dex[0x12BD72] = 0x21  # W1.t(v1, v2)
